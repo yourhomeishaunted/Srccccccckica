@@ -1,0 +1,728 @@
+-- ==========================================
+-- PARTE 1: LIBRERÍA, SERVICIOS Y LÓGICA BASE
+-- ==========================================
+local Library = loadstring(game:HttpGet("https://raw.githubusercontent.com/WEFGQERQEGWGE/a/refs/heads/main/1.txt"))()
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Workspace = game:GetService("Workspace")
+
+local LocalPlayer = Players.LocalPlayer
+local Character = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
+local RootPart = Character:WaitForChild("HumanoidRootPart")
+local Humanoid = Character:WaitForChild("Humanoid")
+local Camera = Workspace.CurrentCamera
+
+local savedCFrame = RootPart.CFrame
+local antiAimAngle = 0
+local timeElapsed = 0
+local isResetting = false
+local resetTime = 0
+local resetDuration = 0.5
+
+local Settings = {
+	Enabled = false,
+	VoidDistance = 1000000,
+	VoidDistancePercent = 5,
+	HeightOffset = 0,
+	Mode = "None",
+	SpinSpeed = 10,
+	OrbitSpeed = 1.5,
+	OrbitRadius = 25,
+	DesyncSpeed = 10,
+	AAEnabled = false,
+	AAMode = "None",
+	AASpeed = 15,
+	AAPitch = "None",
+	JitterRange = 45,
+	SoundId = "rbxassetid://719384308",
+	SoundVolume = 0.5,
+	SpinBotEnabled = false,
+	SpinBotSpeed = 50,
+	FollowPlayerEnabled = false,
+	FollowMode = "Detrás",
+	FollowDistance = 3,
+	FollowOrbitSpeed = 5,
+	PosSwitchDelay = 0.5,
+	NoMeleeRecoil = false,
+	CameraShakeEnabled = false,
+	CameraShakeIntensity = 10,
+	CameraShakeSpeed = 20,
+	ShowPreview = false
+}
+
+local autoToggleEnabled = false
+local voidTime = 1.0       
+local surfaceTime = 1.0    
+local lastStateChangeTime = 0
+
+local targetPlayer = nil
+local manualTargetName = "Auto (Aleatorio)"
+
+local function isAlive()
+	return Character and Character.Parent and RootPart and RootPart.Parent and Humanoid and Humanoid.Parent and Humanoid.Health > 0
+end
+
+local function isPlayerAlive(plr)
+	if plr and plr ~= LocalPlayer and plr.Character then
+		local hum = plr.Character:FindFirstChild("Humanoid")
+		local hrp = plr.Character:FindFirstChild("HumanoidRootPart")
+		return hum and hrp and hum.Health > 0
+	end
+	return false
+end
+
+local function getPlayerList()
+	local list = {"Auto (Aleatorio)"}
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= LocalPlayer then
+			table.insert(list, plr.Name)
+		end
+	end
+	return list
+end
+
+local function getTarget()
+	if manualTargetName ~= "Auto (Aleatorio)" then
+		local found = Players:FindFirstChild(manualTargetName)
+		if isPlayerAlive(found) then
+			return found
+		end
+	end
+	
+	local validPlayers = {}
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if isPlayerAlive(plr) then
+			table.insert(validPlayers, plr)
+		end
+	end
+	if #validPlayers > 0 then
+		return validPlayers[math.random(1, #validPlayers)]
+	end
+	return nil
+end
+
+local function onCharacterAdded(newChar)
+	Character = newChar
+	RootPart = Character:WaitForChild("HumanoidRootPart")
+	Humanoid = Character:WaitForChild("Humanoid")
+	savedCFrame = RootPart.CFrame
+end
+
+LocalPlayer.CharacterAdded:Connect(onCharacterAdded)
+
+local function toggleVoid(state)
+	if not isAlive() then return end
+	Settings.Enabled = state
+	if state then
+		savedCFrame = RootPart.CFrame
+		isResetting = false
+	else
+		if isAlive() then
+			RootPart.CFrame = savedCFrame or CFrame.new(0, 10, 0)
+			isResetting = true
+			resetTime = tick()
+			if RootPart:FindFirstChild("AssemblyLinearVelocity") then RootPart.AssemblyLinearVelocity = Vector3.zero end
+			if RootPart:FindFirstChild("AssemblyAngularVelocity") then RootPart.AssemblyAngularVelocity = Vector3.zero end
+		end
+	end
+end
+
+local function applyNoMeleeRecoil()
+	if game.GameId == 6035872082 or game.PlaceId == 17618583907 then
+		local success, err = pcall(function()
+			local ItemLibrary = ReplicatedStorage:FindFirstChild("Modules") and ReplicatedStorage.Modules:FindFirstChild("ItemLibrary")
+			if ItemLibrary then
+				local Items = require(ItemLibrary).Items
+				for name, data in pairs(Items) do
+					if typeof(data) == "table" then
+						if data.AttackCooldown then data.AttackCooldown = 0.001 end
+						if data.SwingCooldown then data.SwingCooldown = 0.001 end
+						if data.MeleeCooldown then data.MeleeCooldown = 0.001 end
+						if data.RecoveryTime then data.RecoveryTime = 0.001 end
+						if data.ThrowCooldown then data.ThrowCooldown = 0.001 end
+						if data.ActivationDelay then data.ActivationDelay = 0.001 end
+						if data.EquipDelay then data.EquipDelay = 0.001 end
+						if data.Cooldown then data.Cooldown = 0.001 end
+					end
+				end
+			end
+		end)
+		if success then
+			Library:Notify("Melee & Utility Delay Removed!", 2)
+		end
+	else
+		Library:Notify("Error: Ejecuta este script dentro de Roblox Rivals", 3)
+	end
+end
+
+-- ==========================================
+-- GUI DE PREVIEW (AVATARES DE ROBLOX R15)
+-- ==========================================
+local PreviewGui = Instance.new("ScreenGui")
+PreviewGui.Name = "AA_Preview_Gui"
+PreviewGui.ResetOnSpawn = false
+PreviewGui.Enabled = false
+
+local PreviewFrame = Instance.new("Frame", PreviewGui)
+PreviewFrame.Size = UDim2.fromOffset(240, 260)
+PreviewFrame.Position = UDim2.new(0.8, 0, 0.3, 0)
+PreviewFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+PreviewFrame.BorderSizePixel = 0
+PreviewFrame.Active = true
+PreviewFrame.Draggable = true
+
+local PreviewTitle = Instance.new("TextLabel", PreviewFrame)
+PreviewTitle.Size = UDim2.new(1, 0, 0, 25)
+PreviewTitle.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+PreviewTitle.Text = "AA & Motion Preview"
+PreviewTitle.TextColor3 = Color3.fromRGB(255, 255, 255)
+PreviewTitle.TextSize = 13
+PreviewTitle.Font = Enum.Font.SourceSansBold
+
+local Viewport = Instance.new("ViewportFrame", PreviewFrame)
+Viewport.Size = UDim2.new(1, -10, 1, -35)
+Viewport.Position = UDim2.new(0, 5, 0, 30)
+Viewport.BackgroundTransparency = 1
+
+local WorldModel = Instance.new("WorldModel", Viewport)
+local ViewCam = Instance.new("Camera", Viewport)
+Viewport.CurrentCamera = ViewCam
+
+local function createRobloxAvatar(color, name)
+	local model = Instance.new("Model")
+	model.Name = name
+
+	local partsData = {
+		HumanoidRootPart = {Size = Vector3.new(2, 2, 1), Pos = Vector3.new(0, 0, 0), Trans = 1},
+		UpperTorso      = {Size = Vector3.new(2, 1, 1), Pos = Vector3.new(0, 0.5, 0)},
+		LowerTorso      = {Size = Vector3.new(2, 0.8, 1), Pos = Vector3.new(0, -0.4, 0)},
+		Head            = {Size = Vector3.new(1.2, 1.2, 1.2), Pos = Vector3.new(0, 1.6, 0)},
+		LeftUpperArm    = {Size = Vector3.new(0.8, 1, 0.8), Pos = Vector3.new(-1.4, 0.5, 0)},
+		RightUpperArm   = {Size = Vector3.new(0.8, 1, 0.8), Pos = Vector3.new(1.4, 0.5, 0)},
+		LeftLowerArm    = {Size = Vector3.new(0.8, 1, 0.8), Pos = Vector3.new(-1.4, -0.5, 0)},
+		RightLowerArm   = {Size = Vector3.new(0.8, 1, 0.8), Pos = Vector3.new(1.4, -0.5, 0)},
+		LeftUpperLeg    = {Size = Vector3.new(0.8, 1.2, 0.8), Pos = Vector3.new(-0.5, -1.4, 0)},
+		RightUpperLeg   = {Size = Vector3.new(0.8, 1.2, 0.8), Pos = Vector3.new(0.5, -1.4, 0)},
+		LeftLowerLeg    = {Size = Vector3.new(0.8, 1.2, 0.8), Pos = Vector3.new(-0.5, -2.6, 0)},
+		RightLowerLeg   = {Size = Vector3.new(0.8, 1.2, 0.8), Pos = Vector3.new(0.5, -2.6, 0)},
+	}
+
+	local hrp = nil
+	for partName, info in pairs(partsData) do
+		local part = Instance.new("Part")
+		part.Name = partName
+		part.Size = info.Size
+		part.Color = color
+		part.Material = Enum.Material.SmoothPlastic
+		part.Transparency = info.Trans or 0
+		part.Anchored = true
+		part.Parent = model
+		
+		if partName == "HumanoidRootPart" then
+			hrp = part
+		else
+			part.Position = info.Pos
+			local weld = Instance.new("WeldConstraint", hrp)
+			weld.Part0 = hrp
+			weld.Part1 = part
+		end
+	end
+
+	local face = Instance.new("Decal")
+	face.Name = "face"
+	face.Texture = "rbxasset://textures/face.png"
+	face.Face = Enum.NormalId.Front
+	face.Parent = model:FindFirstChild("Head")
+
+	model.PrimaryPart = hrp
+	return model
+end
+
+local TargetDummy = createRobloxAvatar(Color3.fromRGB(200, 50, 50), "TargetAvatar")
+local SelfDummy = createRobloxAvatar(Color3.fromRGB(0, 162, 255), "SelfAvatar")
+TargetDummy.Parent = WorldModel
+SelfDummy.Parent = WorldModel
+
+TargetDummy:SetPrimaryPartCFrame(CFrame.new(0, 3, 0))
+
+pcall(function()
+	if gethui then
+		PreviewGui.Parent = gethui()
+	elseif syn and syn.protect_gui then
+		syn.protect_gui(PreviewGui)
+		PreviewGui.Parent = game:GetService("CoreGui")
+	else
+		PreviewGui.Parent = game:GetService("CoreGui")
+	end
+end)
+-- ==========================================
+-- PARTE 2: CREACIÓN DE LA INTERFAZ Y PESTAÑAS
+-- ==========================================
+local Window = Library:CreateWindow({
+	Title = "Void Hide",
+	Center = true,
+	AutoShow = true,
+	Footer = "Void hide by @e5no",
+	Size = UDim2.fromOffset(550, 480),
+	ToggleKeybind = Enum.KeyCode.RightShift
+})
+
+-- Pestaña Void
+local MainTab = Window:AddTab("Void")
+local VoidBox = MainTab:AddLeftGroupbox("Void Controls")
+
+local VoidToggle = VoidBox:AddCheckbox("EnableVoid", {
+	Text = "Enable Void Hide",
+	Default = Settings.Enabled,
+	Callback = toggleVoid
+})
+
+VoidToggle:AddKeyPicker("VoidBind", {
+	Default = "V", SyncToggleState = true, Mode = "Toggle", Text = "Toggle Void Mode"
+})
+
+VoidBox:AddButton({
+	Text = "Manual Toggle Void",
+	Func = function()
+		local newState = not Settings.Enabled
+		toggleVoid(newState)
+		VoidToggle:SetValue(newState)
+	end
+})
+
+VoidBox:AddSlider("VoidDist", {
+	Text = "Void Distance", Default = 5, Min = 1, Max = 100, Rounding = 0, Suffix = "%",
+	Callback = function(z)
+		Settings.VoidDistancePercent = z
+		Settings.VoidDistance = z * 250000
+	end
+})
+
+local AutoGroup = MainTab:AddRightGroupbox("Auto Toggle Timers")
+
+AutoGroup:AddCheckbox("AutoToggle", {
+	Text = "Enable Auto Toggle", Default = false,
+	Callback = function(z)
+		autoToggleEnabled = z
+		lastStateChangeTime = tick()
+	end
+})
+
+AutoGroup:AddSlider("VoidTime", {
+	Text = "Tiempo en Void (s)", Default = 10, Min = 1, Max = 100, Rounding = 1, Suffix = "s",
+	Callback = function(z) voidTime = z * 0.1 end
+})
+
+AutoGroup:AddSlider("SurfaceTime", {
+	Text = "Tiempo en Superficie (s)", Default = 10, Min = 1, Max = 100, Rounding = 1, Suffix = "s",
+	Callback = function(z) surfaceTime = z * 0.1 end
+})
+
+local MotionGroup = MainTab:AddLeftGroupbox("Motion & Target Follow")
+
+MotionGroup:AddDropdown("MotionMode", {
+	Values = {"Spin", "Orbit", "Random", "Desync", "None"}, Default = "None", Text = "Movement Pattern",
+	Callback = function(z) Settings.Mode = z end
+})
+
+MotionGroup:AddSlider("BaseSpeed", {
+	Text = "Movement Speed", Default = 10, Min = 0, Max = 100, Rounding = 1,
+	Callback = function(z) Settings.SpinSpeed = z end
+})
+
+MotionGroup:AddCheckbox("EnableSpinBot", {
+	Text = "Enable SpinBot", Default = Settings.SpinBotEnabled,
+	Callback = function(z) Settings.SpinBotEnabled = z end
+})
+
+MotionGroup:AddSlider("SpinBotSpeed", {
+	Text = "SpinBot Speed", Default = 50, Min = 1, Max = 1000, Rounding = 0,
+	Callback = function(z) Settings.SpinBotSpeed = z end
+})
+
+MotionGroup:AddLabel("--- Player Target & Follow Modes ---")
+
+MotionGroup:AddCheckbox("EnableFollowPlayer", {
+	Text = "Enable Target Follower", Default = Settings.FollowPlayerEnabled,
+	Callback = function(z)
+		Settings.FollowPlayerEnabled = z
+		if z then targetPlayer = getTarget() end
+	end
+})
+
+MotionGroup:AddDropdown("FollowMode", {
+	Values = {"Detrás", "Cabeza", "Alrededor", "Aleatorio Cerca", "Errático Libre"},
+	Default = "Detrás",
+	Text = "Modo de Seguimiento",
+	Callback = function(z) Settings.FollowMode = z end
+})
+
+MotionGroup:AddSlider("FollowDist", {
+	Text = "Radio / Distancia", Default = 3, Min = 1, Max = 30, Rounding = 0, Suffix = " studs",
+	Callback = function(z) Settings.FollowDistance = z end
+})
+
+MotionGroup:AddSlider("FollowOrbitSpeed", {
+	Text = "Velocidad de Recorrido", Default = 5, Min = 1, Max = 1000, Rounding = 1,
+	Callback = function(z) Settings.FollowOrbitSpeed = z end
+})
+
+MotionGroup:AddSlider("PosSwitchDelay", {
+	Text = "Cambio de Posición", Default = 0.5, Min = 0.1, Max = 3, Rounding = 1, Suffix = "s",
+	Callback = function(z) Settings.PosSwitchDelay = z end
+})
+
+MotionGroup:AddDropdown("SelectTarget", {
+	Values = getPlayerList(), Default = 1, Text = "Seleccionar Jugador",
+	Callback = function(z)
+		manualTargetName = z
+		targetPlayer = getTarget()
+	end
+})
+
+-- Pestaña Anti Aim
+local AATab = Window:AddTab("Anti Aim")
+local AABox = AATab:AddLeftGroupbox("AA Settings")
+
+AABox:AddCheckbox("EnableAA", { Text = "Enable Anti-Aim", Default = Settings.AAEnabled, Callback = function(z) Settings.AAEnabled = z end })
+AABox:AddDropdown("AAPitch", { Values = {"Flip", "Up", "Down", "None"}, Default = "None", Text = "Pitch Angle", Callback = function(z) Settings.AAPitch = z end })
+AABox:AddSlider("JitterRange", { Text = "Rotate Amount", Default = 45, Min = 0, Max = 360, Rounding = 1, Suffix = "%", Callback = function(z) Settings.JitterRange = z end })
+AABox:AddDropdown("AAMode", { Values = {"Jitter", "Sway", "Inverter", "None"}, Default = "None", Text = "Anti-Aim Type", Callback = function(z) Settings.AAMode = z end })
+
+local CameraBox = AATab:AddRightGroupbox("Camera Shake")
+
+CameraBox:AddCheckbox("EnableCamShake", {
+	Text = "Enable Camera Shake",
+	Default = Settings.CameraShakeEnabled,
+	Callback = function(z) Settings.CameraShakeEnabled = z end
+})
+
+CameraBox:AddSlider("ShakeIntensity", {
+	Text = "Shake Intensity", Default = 10, Min = 1, Max = 100, Rounding = 1,
+	Callback = function(z) Settings.CameraShakeIntensity = z end
+})
+
+CameraBox:AddSlider("ShakeSpeed", {
+	Text = "Velocidad de Giro / Frecuencia", Default = 20, Min = 1, Max = 100, Rounding = 0,
+	Callback = function(z) Settings.CameraShakeSpeed = z end
+})
+
+-- Pestaña Extras / Rivals Mods
+local ExtrasTab = Window:AddTab("Rivals Mods")
+local RivalsBox = ExtrasTab:AddLeftGroupbox("Game Modifiers")
+
+RivalsBox:AddCheckbox("RemoveMeleeRecoil", {
+	Text = "Remove Melee Recoil",
+	Default = false,
+	Callback = function(z)
+		Settings.NoMeleeRecoil = z
+		if z then applyNoMeleeRecoil() end
+	end
+})
+
+RivalsBox:AddButton({
+	Text = "Force Apply Melee Removal",
+	Func = applyNoMeleeRecoil
+})
+
+-- Pestaña Sonidos
+local SoundTab = Window:AddTab("Sounds")
+local SoundBox = SoundTab:AddLeftGroupbox("Sound Selection")
+local notificationSound = Instance.new("Sound", game:GetService("SoundService"))
+notificationSound.SoundId = Settings.SoundId
+notificationSound.Volume = Settings.SoundVolume
+
+SoundBox:AddDropdown("SoundSelect", {
+	Values = {"Space", "Pop", "Bonk", "Skeet", "Neverlose", "Slip"}, Default = "Space", Text = "Toggle Sound",
+	Callback = function(z)
+		local soundIds = {
+			["Space"] = "rbxassetid://719384308", ["Pop"] = "rbxassetid://140323850218372",
+			["Bonk"] = "rbxassetid://18794851884", ["Skeet"] = "rbxassetid://83717596220569",
+			["Neverlose"] = "rbxassetid://97643101798871", ["Slip"] = "rbxassetid://70557734865364",
+		}
+		Settings.SoundId = soundIds[z]
+		notificationSound.SoundId = Settings.SoundId
+	end
+})
+
+SoundBox:AddSlider("SoundVolume", { Text = "Sound Volume", Default = 50, Min = 0, Max = 100, Rounding = 0, Suffix = "%", Callback = function(z) Settings.SoundVolume = z / 100 notificationSound.Volume = Settings.SoundVolume end })
+
+-- Pestaña Configs
+local ConfigTab = Window:AddTab("Configs")
+local ConfigBox = ConfigTab:AddLeftGroupbox("Configuration Manager")
+
+ConfigBox:AddCheckbox("ShowAAFramePreview", {
+	Text = "Show AA Visualizer GUI",
+	Default = Settings.ShowPreview,
+	Callback = function(z)
+		Settings.ShowPreview = z
+		PreviewGui.Enabled = z
+	end
+})
+
+if Library.SaveManager then
+	Library.SaveManager:SetLibrary(Library)
+	Library.SaveManager:IgnoreThemeSettings()
+	Library.SaveManager:SetFolder("VoidHideScript/configs")
+	Library.SaveManager:BuildConfigSection(ConfigBox)
+end
+-- ==========================================
+-- PARTE 3: BUCLE PRINCIPAL Y EVENTOS DE JUEGO
+-- ==========================================
+local isNotified = true
+
+local function playNotificationSound()
+	notificationSound.PlaybackSpeed = math.random(95, 105) / 100
+	notificationSound:Play()
+end
+
+local lastShakeTime = 0
+
+RunService.RenderStepped:Connect(function()
+	if not isAlive() then return end
+
+	if Settings.Enabled then
+		if isNotified then
+			Library:Notify("Void Hide enabled", 1)
+			isNotified = false
+			playNotificationSound()
+		end
+	else
+		if not isNotified then
+			Library:Notify("Void Hide disabled", 1)
+			isNotified = true
+			playNotificationSound()
+		end
+	end
+
+	if autoToggleEnabled and isAlive() then
+		local now = tick()
+		local interval = Settings.Enabled and voidTime or surfaceTime
+
+		if now - lastStateChangeTime >= interval then
+			lastStateChangeTime = now
+			local newState = not Settings.Enabled
+			toggleVoid(newState)
+			VoidToggle:SetValue(newState)
+		end
+	end
+
+	if Settings.CameraShakeEnabled and Camera then
+		local now = tick()
+		local shakeInterval = 1 / math.max(Settings.CameraShakeSpeed, 1)
+		if now - lastShakeTime >= shakeInterval then
+			lastShakeTime = now
+			local scale = Settings.CameraShakeIntensity * 0.005
+			local rx = (math.random() * 2 - 1) * scale
+			local ry = (math.random() * 2 - 1) * scale
+			local rz = (math.random() * 2 - 1) * scale
+			Camera.CFrame = Camera.CFrame * CFrame.Angles(rx, ry, rz)
+		end
+	end
+end)
+
+RunService.Heartbeat:Connect(function(dt)
+	if not isAlive() or not (Settings.Enabled or Settings.AAEnabled) or not Settings.Enabled then return end
+
+	local currentCFrame = RootPart.CFrame
+	timeElapsed += dt
+	antiAimAngle = (antiAimAngle + dt * (Settings.AASpeed * 10)) % 360
+
+	if Settings.AAEnabled then
+		local yaw, pitch = 0, 0
+
+		if Settings.AAPitch == "Down" then pitch = math.rad(-90)
+		elseif Settings.AAPitch == "Flip" then pitch = math.rad(-180)
+		elseif Settings.AAPitch == "Up" then pitch = math.rad(90) end
+
+		if Settings.AAMode == "Jitter" then
+			yaw = math.rad(math.random(-Settings.JitterRange, Settings.JitterRange))
+		elseif Settings.AAMode == "Sway" then
+			yaw = math.sin(timeElapsed * (Settings.AASpeed / 5)) * math.rad(Settings.JitterRange)
+		elseif Settings.AAMode == "Inverter" then
+			yaw = (math.floor(timeElapsed * 2) % 2 == 0) and 0 or math.rad(180)
+		end
+
+		currentCFrame = currentCFrame * CFrame.Angles(pitch, yaw, 0)
+		if Settings.AAMode == "Flip" then currentCFrame = currentCFrame * CFrame.Angles(0, 0, math.rad(180)) end
+		RootPart.CFrame = currentCFrame
+	end
+end)
+
+local spinAngle = 0
+local erraticPos = Vector3.zero
+local randomOffsetTimer = 0
+
+RunService.Heartbeat:Connect(function(dt)
+	if not isAlive() then return end
+
+	if isResetting then
+		if tick() - resetTime < resetDuration then
+			RootPart.CFrame = savedCFrame or CFrame.new(0, 10, 0)
+			RootPart.Velocity = Vector3.zero
+			if RootPart:FindFirstChild("AssemblyLinearVelocity") then RootPart.AssemblyLinearVelocity = Vector3.zero end
+			if RootPart:FindFirstChild("AssemblyAngularVelocity") then RootPart.AssemblyAngularVelocity = Vector3.zero end
+		else
+			isResetting = false
+		end
+		return
+	end
+
+	if Settings.FollowPlayerEnabled and not isPlayerAlive(targetPlayer) then
+		targetPlayer = getTarget()
+	end
+
+	local basePosition = nil
+	if Settings.FollowPlayerEnabled then
+		if Settings.FollowMode == "Errático Libre" then
+			randomOffsetTimer += dt
+			if randomOffsetTimer >= Settings.PosSwitchDelay then
+				randomOffsetTimer = 0
+				local rx = math.random(-Settings.FollowDistance * 5, Settings.FollowDistance * 5)
+				local rz = math.random(-Settings.FollowDistance * 5, Settings.FollowDistance * 5)
+				erraticPos = RootPart.Position + Vector3.new(rx, math.random(-2, 5), rz)
+			end
+			basePosition = CFrame.new(erraticPos)
+		elseif isPlayerAlive(targetPlayer) then
+			local tHRP = targetPlayer.Character.HumanoidRootPart
+			if Settings.FollowMode == "Detrás" then
+				basePosition = tHRP.CFrame * CFrame.new(0, 0, Settings.FollowDistance)
+			elseif Settings.FollowMode == "Cabeza" then
+				basePosition = tHRP.CFrame * CFrame.new(0, 3.5, 0)
+			elseif Settings.FollowMode == "Alrededor" then
+				local angle = tick() * Settings.FollowOrbitSpeed
+				basePosition = tHRP.CFrame * CFrame.new(math.cos(angle) * Settings.FollowDistance, 1, math.sin(angle) * Settings.FollowDistance)
+			elseif Settings.FollowMode == "Aleatorio Cerca" then
+				randomOffsetTimer += dt
+				if randomOffsetTimer >= Settings.PosSwitchDelay then
+					randomOffsetTimer = 0
+					local rx = math.random(-Settings.FollowDistance, Settings.FollowDistance)
+					local rz = math.random(-Settings.FollowDistance, Settings.FollowDistance)
+					erraticPos = tHRP.Position + Vector3.new(rx, 0, rz)
+				end
+				basePosition = CFrame.new(erraticPos)
+			end
+		end
+	end
+
+	if Settings.SpinBotEnabled and not Settings.Enabled then
+		spinAngle = (spinAngle + dt * Settings.SpinBotSpeed) % (math.pi * 2)
+		local currentPos = basePosition and basePosition.Position or RootPart.Position
+		RootPart.CFrame = CFrame.new(currentPos) * CFrame.Angles(0, spinAngle, 0)
+		if basePosition then return end
+	end
+
+	if not Settings.Enabled then 
+		if basePosition and not Settings.SpinBotEnabled then
+			RootPart.CFrame = basePosition
+		end
+		return 
+	end
+
+	timeElapsed += dt
+	antiAimAngle += dt * Settings.SpinSpeed
+
+	local targetY = Settings.VoidDistance + Settings.HeightOffset
+	local rootPos = basePosition and basePosition.Position or Vector3.zero
+	local targetVector = Vector3.new(rootPos.X, targetY, rootPos.Z)
+	local finalCFrame = CFrame.new(targetVector)
+
+	if Settings.Mode == "Spin" then
+		finalCFrame = CFrame.new(targetVector) * CFrame.Angles(0, antiAimAngle, 0)
+	elseif Settings.Mode == "Orbit" then
+		local ox = math.cos(timeElapsed * Settings.SpinSpeed) * Settings.OrbitRadius
+		local oz = math.sin(timeElapsed * Settings.SpinSpeed) * Settings.OrbitRadius
+		finalCFrame = CFrame.new(Vector3.new(rootPos.X + ox, targetY, rootPos.Z + oz))
+	elseif Settings.Mode == "Random" then
+		local rx = math.random(-Settings.OrbitRadius, Settings.OrbitRadius)
+		local rz = math.random(-Settings.OrbitRadius, Settings.OrbitRadius)
+		finalCFrame = CFrame.new(Vector3.new(rootPos.X + rx, targetY, rootPos.Z + rz))
+	elseif Settings.Mode == "Desync" then
+		local speed = Settings.DesyncSpeed
+		finalCFrame = CFrame.new(targetVector) * CFrame.new(math.sin(timeElapsed * speed) * 10, 0, math.cos(timeElapsed * speed) * 10)
+		finalCFrame *= CFrame.Angles(math.random(), math.random(), math.random())
+	end
+
+	if Settings.SpinBotEnabled then
+		spinAngle = (spinAngle + dt * Settings.SpinBotSpeed) % (math.pi * 2)
+		finalCFrame = finalCFrame * CFrame.Angles(0, spinAngle, 0)
+	end
+
+	RootPart.CFrame = finalCFrame
+end)
+
+-- Actualización completa de la simulación 3D en RenderStepped
+local previewTimer = 0
+local previewRandomPos = Vector3.zero
+
+RunService.RenderStepped:Connect(function(dt)
+	if not Settings.ShowPreview or not SelfDummy or not SelfDummy.PrimaryPart or not TargetDummy or not TargetDummy.PrimaryPart then return end
+
+	local targetCFrame = CFrame.new(0, 3, 0)
+	TargetDummy:SetPrimaryPartCFrame(targetCFrame)
+
+	local basePosition = targetCFrame
+
+	if Settings.FollowPlayerEnabled then
+		if Settings.FollowMode == "Detrás" then
+			basePosition = targetCFrame * CFrame.new(0, 0, Settings.FollowDistance)
+		elseif Settings.FollowMode == "Cabeza" then
+			basePosition = targetCFrame * CFrame.new(0, 3.5, 0)
+		elseif Settings.FollowMode == "Alrededor" then
+			local angle = tick() * (Settings.FollowOrbitSpeed * 0.2)
+			basePosition = targetCFrame * CFrame.new(math.cos(angle) * Settings.FollowDistance, 0, math.sin(angle) * Settings.FollowDistance)
+		elseif Settings.FollowMode == "Aleatorio Cerca" or Settings.FollowMode == "Errático Libre" then
+			previewTimer += dt
+			if previewTimer >= Settings.PosSwitchDelay then
+				previewTimer = 0
+				local range = Settings.FollowDistance
+				previewRandomPos = Vector3.new(math.random(-range, range), math.random(0, 2), math.random(-range, range))
+			end
+			basePosition = CFrame.new(targetCFrame.Position + previewRandomPos)
+		end
+	else
+		basePosition = targetCFrame * CFrame.new(0, 0, 5)
+	end
+
+	local motionOffset = Vector3.zero
+	if Settings.Mode == "Spin" or Settings.Mode == "Orbit" then
+		local ox = math.cos(tick() * (Settings.SpinSpeed * 0.2)) * (Settings.OrbitRadius * 0.2)
+		local oz = math.sin(tick() * (Settings.SpinSpeed * 0.2)) * (Settings.OrbitRadius * 0.2)
+		motionOffset = Vector3.new(ox, 0, oz)
+	elseif Settings.Mode == "Random" or Settings.Mode == "Desync" then
+		motionOffset = Vector3.new(math.random(-2, 2), math.random(-1, 1), math.random(-2, 2))
+	end
+
+	local selfCFrame = CFrame.new(basePosition.Position + motionOffset)
+
+	if Settings.AAEnabled then
+		local yaw, pitch = 0, 0
+		if Settings.AAPitch == "Down" then pitch = math.rad(-90)
+		elseif Settings.AAPitch == "Flip" then pitch = math.rad(-180)
+		elseif Settings.AAPitch == "Up" then pitch = math.rad(90) end
+
+		if Settings.AAMode == "Jitter" then
+			yaw = math.rad(math.random(-Settings.JitterRange, Settings.JitterRange))
+		elseif Settings.AAMode == "Sway" then
+			yaw = math.sin(tick() * (Settings.AASpeed / 5)) * math.rad(Settings.JitterRange)
+		elseif Settings.AAMode == "Inverter" then
+			yaw = (math.floor(tick() * 2) % 2 == 0) and 0 or math.rad(180)
+		end
+
+		selfCFrame = selfCFrame * CFrame.Angles(pitch, yaw, 0)
+	end
+
+	if Settings.SpinBotEnabled then
+		selfCFrame = selfCFrame * CFrame.Angles(0, spinAngle, 0)
+	end
+
+	SelfDummy:SetPrimaryPartCFrame(selfCFrame)
+
+	local camPos = targetCFrame.Position + Vector3.new(0, 10, 18)
+	ViewCam.CFrame = CFrame.new(camPos, targetCFrame.Position)
+end)
+
+Library:Notify("Void Hide Fully Loaded!")
